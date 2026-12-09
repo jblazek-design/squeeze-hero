@@ -37,6 +37,9 @@ const CFG = {
   dwell: 700,            // ms of hovering a button with the pointer = click
   pointerBox: [0.18, 0.14, 0.82, 0.78], // camera area (x0,y0,x1,y1) mapped to the whole screen
   scrollGain: 2.6,       // how much the page moves per hand movement (in screen heights)
+  scrollEngage: 0.015,   // ✌ hand must travel this far (camera heights) before the page starts moving
+  scrollSmooth: 16,      // how tightly the page follows the hand while dragging (higher = snappier)
+  flingFriction: 2.6,    // touchpad-like momentum after letting go (higher = stops sooner)
   popOn: 0.86,           // stickers pop when squeeze passes this…
   popOff: 0.55,          // …and hide when it drops below this
   parallax: 1,           // overall parallax strength
@@ -58,8 +61,11 @@ const hiBubble = $('#stHi');
 const fx = $('#fx'), fctx = fx.getContext('2d');
 const heroEl = $('#hero'), stageEl = $('#stage');
 const handCursor = $('#handCursor'), hudEl = $('#hud'), hudMode = $('#hudMode');
-const hudSkel = $('#hudSkel'), hctx2 = hudSkel.getContext('2d');
+const hudSkel = $('#hudSkel'), hctx2 = hudSkel.getContext('2d'), hudCam = $('#hudCam');
+const mediaEl = $('#media');
 new IntersectionObserver(([en]) => { S.heroVisible = en.isIntersecting; }, { threshold: 0.02 }).observe(heroEl);
+// the mini camera takes over as soon as the big media box is mostly out of view
+new IntersectionObserver(([en]) => { S.mediaVisible = en.intersectionRatio > 0.35; }, { threshold: [0, 0.35, 0.7, 1] }).observe(mediaEl);
 const drawerOpen = () => !!(window.siteUI && window.siteUI.drawerOpen);
 const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
 
@@ -80,8 +86,8 @@ const S = {
   tipX: null, tipV: 0, greet: 0, lastConfetti: -1e9, mflips: [], mSign: 0,
   pose: 'none', poseCand: 'none', poseN: 0,
   ptr: { x: 0, y: 0, tx: 0, ty: 0, on: false }, hoverEl: null, hoverT: 0, clickedEl: null,
-  scrollY0: null, scrollAcc: 0, scrollV: 0,
-  heroVisible: true,
+  drag: null, fling: null, scrollPos: 0,
+  heroVisible: true, mediaVisible: true,
   wob: { x: 0, v: 0 }, bounce: { x: 0, v: 0 },
   popped: false, crumpledOnce: false,
   hand: null, handAt: -1e9, ratio: null, lo: CFG.openLo, hi: CFG.openHi,
@@ -107,6 +113,7 @@ function layout() {
   headCanvas.height = Math.round(CFG.region.h * S.u * dpr);
   skel.width = Math.round(250 * S.u * dpr);
   skel.height = Math.round(312 * S.u * dpr);
+  hudSkel.width = Math.round(132 * dpr); hudSkel.height = Math.round(164 * dpr);
   const bgScale = Math.min(dpr, 1) * 0.6;   // the gradient is soft — render it at low res
   bgCanvas.width = Math.max(2, Math.round(vw * bgScale));
   bgCanvas.height = Math.max(2, Math.round(vh * bgScale));
@@ -507,6 +514,8 @@ async function initCamera() {
     });
     cam.srcObject = stream;
     await cam.play();
+    hudCam.srcObject = stream;            // same stream in the mini camera that follows you down the page
+    hudCam.play().catch(() => {});
     root.classList.add('cam-on');   // show the live camera in the media box
     S.camStatus = 'model';
   } catch (e) {
@@ -593,15 +602,15 @@ function onHand(lm, now) {
   const [bx0, by0, bx1, by1] = CFG.pointerBox;
   S.ptr.tx = clamp01(((1 - lm[8].x) - bx0) / (bx1 - bx0)) * innerWidth;
   S.ptr.ty = clamp01((lm[8].y - by0) / (by1 - by0)) * innerHeight;
-  // two-finger scroll: drag the page with the hand
-  if (S.pose === 'two') {
-    const y = (lm[8].y + lm[12].y) / 2;
-    if (S.scrollY0 != null) {
-      const dy = y - S.scrollY0;
-      if (Math.abs(dy) > 0.002) S.scrollAcc += -dy * innerHeight * CFG.scrollGain;
-    }
-    S.scrollY0 = y;
-  } else S.scrollY0 = null;
+  // ✌ two-finger scroll, like a touchpad: wherever the hand is when ✌ starts is the anchor,
+  // the page follows the hand from there; letting go (other pose, hand out of frame) flings with momentum
+  const leaving = S.poseCand !== 'two' && S.poseN >= 2;          // 1 odd frame doesn't end the drag
+  const atEdge = [lm[0], lm[8], lm[12]].some(q => q.x < 0.02 || q.x > 0.98 || q.y < 0.03 || q.y > 0.97);
+  const sy = (lm[8].y + lm[12].y) / 2;
+  if (S.pose === 'two' && !leaving && !atEdge) {
+    if (!S.drag) startDrag(sy, now);
+    else if (S.poseCand === 'two') moveDrag(sy, now);
+  } else if (S.drag) releaseDrag(now);
 
   S.hand = lm; S.handAt = now;
 }
@@ -627,8 +636,63 @@ function setPose(p) {
   const was = S.pose;
   S.pose = p;
   if (p === 'point' && was !== 'point') { S.ptr.x = S.ptr.tx; S.ptr.y = S.ptr.ty; }
-  if (was === 'two' && p !== 'two') S.scrollV = S.scrollV; // keep momentum
 }
+// ─────────────────────────────── hand scroll (touchpad-style drag + fling)
+const scrollEl = () => drawerOpen() ? document.querySelector('.drawer.open .dr-body') : null;
+const getScroll = el => el ? el.scrollTop : scrollY;
+const maxScroll = el => Math.max(0, el ? el.scrollHeight - el.clientHeight : document.documentElement.scrollHeight - innerHeight);
+const setScroll = (el, v) => { if (el) el.scrollTop = v; else scrollTo(0, v); };
+function startDrag(y, now) {
+  const el = scrollEl();
+  S.fling = null;                                      // catching the page stops the glide, like a touchpad
+  S.scrollPos = getScroll(el);
+  S.drag = { el, y0: y, lastY: y, base: S.scrollPos, target: S.scrollPos, engaged: false, hist: [{ t: now, v: S.scrollPos }] };
+}
+function moveDrag(y, now) {
+  const d = S.drag;
+  if (Math.abs(y - d.lastY) > 0.12) { releaseDrag(now); return; }   // tracking glitch → let go instead of jumping
+  d.lastY = y;
+  if (!d.engaged) {
+    if (Math.abs(y - d.y0) < CFG.scrollEngage) return; // small dead zone: no accidental scroll
+    d.engaged = true; d.y0 = y; d.base = getScroll(d.el); S.scrollPos = d.base;
+  }
+  d.target = clamp(d.base + (d.y0 - y) * innerHeight * CFG.scrollGain, 0, maxScroll(d.el));
+  d.hist.push({ t: now, v: d.target });
+  while (d.hist.length > 2 && now - d.hist[0].t > 120) d.hist.shift();
+}
+function releaseDrag(now) {
+  const d = S.drag; S.drag = null;
+  if (!d || !d.engaged) return;
+  const h = d.hist, a = h[0], b = h[h.length - 1];
+  const span = (b.t - a.t) / 1000;
+  const fresh = now - b.t < 160;                       // hand stopped before letting go → no fling
+  const v = span > 0.02 && fresh ? clamp((b.v - a.v) / span, -6000, 6000) : 0;
+  // glide on from where the drag was heading
+  S.fling = { el: d.el, v, pos: S.scrollPos, rest: d.target - S.scrollPos };
+}
+function scrollTick(now, dt) {
+  if (S.drag && now - S.handAt > 150) releaseDrag(now);     // hand vanished mid-drag
+  if (S.drag) {
+    const d = S.drag;
+    if (!d.engaged) return;
+    S.scrollPos = damp(S.scrollPos, d.target, CFG.scrollSmooth, dt);
+    setScroll(d.el, S.scrollPos);
+  } else if (S.fling) {
+    const f = S.fling, max = maxScroll(f.el);
+    // finish the remaining follow distance, then coast with friction
+    const take = f.rest * (1 - Math.exp(-CFG.scrollSmooth * dt));
+    f.rest -= take;
+    f.pos = clamp(f.pos + take + f.v * dt, 0, max);
+    f.v *= Math.exp(-CFG.flingFriction * dt);
+    if (f.pos <= 0 || f.pos >= max) f.v = 0;
+    setScroll(f.el, f.pos); S.scrollPos = f.pos;
+    if (Math.abs(f.v) < 15 && Math.abs(f.rest) < 0.5) S.fling = null;
+  }
+}
+// any real wheel / touch / key scroll takes over immediately
+['wheel', 'touchstart', 'mousedown'].forEach(t => addEventListener(t, () => { S.fling = null; }, { passive: true }));
+addEventListener('keydown', e => { if (/^(Arrow|Page|Home|End)/.test(e.key) || e.code === 'Space') S.fling = null; });
+
 const CLICKABLE = 'a, button, summary, [data-drawer], [data-copy], .topic, label.field';
 function setHover(el, now) {
   if (el === S.hoverEl) return;
@@ -679,50 +743,38 @@ function gestureTick(now, dt, live) {
   handCursor.classList.toggle('hover', !!S.hoverEl && pointing);
   handCursor.style.setProperty('--p', progress.toFixed(3));
 
-  // scroll with momentum
-  if (scrolling) {
-    const dy = S.scrollAcc; S.scrollAcc = 0;
-    const target = dy / Math.max(dt, 1e-3);
-    S.scrollV = lerp(S.scrollV, target, 0.35);
-    if (dy && !drawerOpen()) scrollBy(0, dy);
-    else if (dy && drawerOpen()) { const b = document.querySelector('.drawer.open .dr-body'); b && (b.scrollTop += dy); }
-  } else {
-    S.scrollAcc = 0;
-    if (Math.abs(S.scrollV) > 30 && !drawerOpen()) { scrollBy(0, S.scrollV * dt); S.scrollV *= Math.exp(-3.2 * dt); }
-    else S.scrollV = 0;
-  }
+  scrollTick(now, dt);
 
-  // HUD outside the hero
-  const showHud = live && !S.heroVisible;
-  hudEl.classList.toggle('show', showHud || (S.camStatus === 'live' && !S.heroVisible));
+  // mini camera that follows you down the page (takes over when the big media box leaves the view)
+  const showHud = S.camStatus === 'live' && !S.mediaVisible;
+  hudEl.classList.toggle('show', showHud);
   hudEl.classList.toggle('pointer', pointing);
   hudEl.classList.toggle('scroll', scrolling);
   const label = !live ? 'Show your hand' : pointing ? 'Pointer' : scrolling ? 'Scrolling' : S.pose === 'fist' ? 'Fist' : 'Hand';
   if (hudMode.textContent !== label) hudMode.textContent = label;
-  if (!S.heroVisible) drawMiniSkeleton(live);
+  if (showHud) { drawSkeletonOn(hctx2, hudSkel.width, hudSkel.height, live, hudSkel.width / 132); drawScrollGuide(); }
 }
-function drawMiniSkeleton(live) {
+// while ✌ dragging: lime line where the gesture started + a bar to where the hand is now
+function drawScrollGuide() {
+  const d = S.drag;
+  if (!d || !S.hand) return;
   const w = hudSkel.width, h = hudSkel.height;
-  hctx2.clearRect(0, 0, w, h);
-  if (!live || !S.hand) return;
-  const pts = S.hand.map(p => ({ x: 1 - p.x, y: p.y }));
-  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
-  for (const p of pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
-  const sc = (w * 0.72) / Math.max(x1 - x0, y1 - y0, 0.05);
-  const ox = w / 2 - (x0 + x1) / 2 * sc, oy = h / 2 - (y0 + y1) / 2 * sc;
-  hctx2.strokeStyle = '#fff'; hctx2.lineWidth = 1.4; hctx2.lineCap = 'round';
-  hctx2.beginPath();
-  for (const [a, b] of BONES) { hctx2.moveTo(pts[a].x * sc + ox, pts[a].y * sc + oy); hctx2.lineTo(pts[b].x * sc + ox, pts[b].y * sc + oy); }
-  hctx2.stroke();
-  hctx2.fillStyle = '#D5FF2C';
-  for (const i of S.pose === 'point' ? [8] : S.pose === 'two' ? [8, 12] : []) { hctx2.beginPath(); hctx2.arc(pts[i].x * sc + ox, pts[i].y * sc + oy, 4, 0, 7); hctx2.fill(); }
+  const vw = cam.videoWidth || 640, vh = cam.videoHeight || 480;
+  const k = Math.max(w / vw, h / vh), oy = (h - vh * k) / 2;
+  const Y = y => y * vh * k + oy;
+  const u = w / 132;
+  hctx2.strokeStyle = '#D5FF2C'; hctx2.lineWidth = 2 * u; hctx2.setLineDash([4 * u, 4 * u]);
+  hctx2.beginPath(); hctx2.moveTo(8 * u, Y(d.y0)); hctx2.lineTo(w - 8 * u, Y(d.y0)); hctx2.stroke();
+  hctx2.setLineDash([]);
+  hctx2.lineWidth = 4 * u; hctx2.lineCap = 'round';
+  hctx2.beginPath(); hctx2.moveTo(w - 10 * u, Y(d.y0)); hctx2.lineTo(w - 10 * u, Y(d.lastY)); hctx2.stroke();
 }
 
 // ─────────────────────────────── skeleton (media box)
 const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
   [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
-function drawSkeleton(live) {
-  const w = skel.width, h = skel.height;
+function drawSkeleton(live) { drawSkeletonOn(sctx, skel.width, skel.height, live, skel.width / 250); }
+function drawSkeletonOn(sctx, w, h, live, unit) {
   sctx.clearRect(0, 0, w, h);
   if (!live || !S.hand) return;
   // map landmarks onto the mirrored camera image (object-fit: cover) so the skeleton sits on your real hand
@@ -731,7 +783,6 @@ function drawSkeleton(live) {
   const offX = (w - vw * k) / 2, offY = (h - vh * k) / 2;
   const pts = S.hand.map(p => ({ x: (1 - p.x) * vw, y: p.y * vh }));
   const sc = k, ox = offX, oy = offY;
-  const unit = w / 250;
   sctx.strokeStyle = '#fff'; sctx.fillStyle = '#D5FF2C';
   sctx.shadowColor = 'rgba(0,0,0,.55)'; sctx.shadowBlur = 4 * unit;
   sctx.lineWidth = 1.6 * unit; sctx.lineCap = 'round';

@@ -48,7 +48,12 @@ export async function mountDials({ CFG, S, greet, pop, unpop }) {
       _collapsed: true,
       poseFrames: [CFG.poseFrames, 1, 12, 1],
       dwell: [CFG.dwell, 200, 2000, 50],
+    },
+    'Hand scroll': {
       scrollGain: [CFG.scrollGain, 0.5, 6, 0.1],
+      scrollEngage: [CFG.scrollEngage, 0, 0.08, 0.005],
+      scrollSmooth: [CFG.scrollSmooth, 4, 40, 1],
+      flingFriction: [CFG.flingFriction, 0.5, 8, 0.1],
     },
     'Pointer box': {
       _collapsed: true,
@@ -69,7 +74,7 @@ export async function mountDials({ CFG, S, greet, pop, unpop }) {
   });
 
   kit.subscribe(v => {
-    Object.assign(CFG, v.Squeeze, v.Wave, v.Gestures);
+    Object.assign(CFG, v.Squeeze, v.Wave, v.Gestures, v['Hand scroll']);
     CFG.parallax = v.parallax;
     const o = v['Hand openness'];
     // S.lo / S.hi auto-adapt during use; snap them to the dial when it moves

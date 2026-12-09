@@ -366,8 +366,8 @@ Pak dodělej zbytek stránky podle mého portfolia [odkaz]. Přidej ovládání 
   <!-- ───────── hand pointer + HUD (gesture control outside the hero) -->
   <div id="handCursor" aria-hidden="true"><svg viewBox="0 0 44 44"><circle class="ring-bg" cx="22" cy="22" r="18"/><circle class="ring" cx="22" cy="22" r="18"/></svg><i></i></div>
   <div id="hud" aria-hidden="true">
-    <canvas id="hudSkel" width="96" height="96"></canvas>
-    <div><b id="hudMode">Hand</b><span>☝ click · ✌ scroll</span></div>
+    <div id="hudBox"><video id="hudCam" playsinline muted></video><canvas id="hudSkel" width="132" height="164"></canvas></div>
+    <div class="hud-txt"><b id="hudMode">Hand</b><span>☝ click · ✌ scroll</span></div>
   </div>
   <div id="toast" role="status" aria-live="polite"></div>
 

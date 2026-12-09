@@ -23,10 +23,10 @@ Musí to běžet ze serveru (localhost nebo jakýkoliv HTTPS hosting). Když ote
 | Gesto | Co se stane |
 |---|---|
 | ☝ Jen ukazováček nahoru | Kurzor (limetková tečka). Podrž ho nad tlačítkem ~0,7 s → klikne (kroužek se doplní). |
-| ✌ Ukazováček + prostředníček | Scroll: posouváš stránku pohybem ruky nahoru/dolů, po puštění dojede setrvačností. |
+| ✌ Ukazováček + prostředníček | Scroll jako na touchpadu: kde ✌ ukážeš, tam je start (čárkovaná čára v mini kameře), stránka jede s rukou. Pustíš (jiné gesto nebo ruka mimo záběr) → dojede setrvačností. Vracení ruky zpátky už nescrolluje. |
 | Otevřená dlaň / pěst | V hero mávání a mačkání hlavy; pod hero se hlava nemačká. |
 
-Mimo hero je vpravo dole malý panel s kostrou ruky a aktuálním režimem. Odkazy otevírané rukou se otevřou ve stejném okně (prohlížeč by jinak nové okno zablokoval).
+Jakmile odscrolluješ z hero, vpravo dole tě po celé stránce následuje mini kamera s kostrou ruky a aktuálním režimem. Odkazy otevírané rukou se otevřou ve stejném okně (prohlížeč by jinak nové okno zablokoval).
 
 Pozadí je živý WebGL gradient z obrázku z Figmy: pomalu teče, při zmáčknutí se stáčí do hlavy a při mávání se vlní.
 
@@ -41,7 +41,7 @@ Klávesy: **S** zvuk · **C** skrýt/ukázat obraz z kamery v boxu (standardně 
 - `confettiCooldown`: minimální pauza mezi dávkami konfet.
 - `dwell`: jak dlouho držet kurzor nad tlačítkem pro klik (ms).
 - `pointerBox`: která část obrazu z kamery odpovídá celé obrazovce (menší box = menší pohyby ruky).
-- `scrollGain`: citlivost dvouprstého scrollu.
+- `scrollGain`: citlivost dvouprstého scrollu · `scrollEngage`: mrtvá zóna před rozjezdem · `scrollSmooth`: jak těsně stránka drží ruku · `flingFriction`: jak rychle dojede setrvačnost.
 - `popOn` / `popOff`: kdy samolepky vyskočí / zmizí.
 - `parallax`: síla parallaxu (1 = výchozí, 0 = vypnuto).
 - `smileSrc`: obrázek s úsměvem, který se ukáže při mávání (viz níže).
