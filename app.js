@@ -865,6 +865,9 @@ function firstFrameReady() {
 // test hook (used for automated checks; harmless in production)
 window.__sq = { S, CFG, onHand, A, confetti, setPose };
 
+// live tuning panel (DialKit) — only with ?dials in the URL, see dials.js
+if (/[?&]dials\b/.test(location.search)) import('./dials.js').then(m => m.mountDials({ CFG, S, greet, pop, unpop }));
+
 // ─────────────────────────────── boot
 initGL();
 layout();

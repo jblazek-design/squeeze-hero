@@ -46,6 +46,12 @@ Klávesy: **S** zvuk · **C** skrýt/ukázat obraz z kamery v boxu (standardně 
 - `parallax`: síla parallaxu (1 = výchozí, 0 = vypnuto).
 - `smileSrc`: obrázek s úsměvem, který se ukáže při mávání (viz níže).
 
+### Živé ladění přes DialKit (`?dials`)
+Přidej do adresy `?dials` (např. http://localhost:5174/?dials nebo Vercel preview + `?dials`) a vlevo dole se objeví panel s posuvníky pro všechny hodnoty z `CFG`: mačkání, otevřenost ruky, mávání, gesta, pointer box, parallax. Tlačítka **Fire confetti / Pop OUCH / Hide OUCH** spustí efekty bez kamery.
+- Změny se projeví hned; hodnoty si panel pamatuje i po reloadu.
+- Až to sedí, klikni **Copy prompt** a vlož hodnoty do `CFG` v `app.js` (nebo je pošli Claudovi).
+- Bez `?dials` se DialKit vůbec nenačte, návštěvníci ho neuvidí. Kód: `dials.js`, knihovna: `vendor/dialkit/` (MIT).
+
 ## Úsměv při mávání
 Když si vygeneruješ fotku s úsměvem, ulož ji jako `assets/smile.png` a nastav `smileSrc: 'assets/smile.png'`.
 Musí mít průhledné pozadí a stejný ořez jako `frames/h000.webp` (1100 × 1159 px, hlava otočená doleva, na stejném místě).
